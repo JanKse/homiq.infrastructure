@@ -1,23 +1,32 @@
 # homiq.infrastructure
 
+> **EN:** Infrastructure-as-code for a home IoT lab: Docker services in an LXC container on Proxmox,
+> 802.1Q VLAN segmentation (servers / IoT / VPN), Nginx reverse proxy with a private CA,
+> Mosquitto MQTT, Zigbee2MQTT, Home Assistant, Node-RED, InfluxDB + Grafana, ESPHome, WireGuard, AdGuard DNS, Portainer and Uptime Kuma.
+> Setup is scripted end to end (`setup-proxmox-network.sh` → `create-lxc.sh` → `bootstrap-lxc.sh` → `setup.sh`).
+> Documentation below is in Slovak.
+
 Infraštruktúra pre domáci homelab — Docker kontajnery bežiace v LXC na Proxmoxe,
 s VLAN segmentáciou siete.
 
-Sieťový návrh: [`docs/network-vlan.md`](docs/network-vlan.md)
+Sieťový návrh: [`vlan/network-vlan.md`](vlan/network-vlan.md)
 
 ---
 
 ## Štruktúra repozitára
 
 ```
-proxmox/          — skripty pre základnú verziu (bez VLANov)
-vlan/             — skripty pre VLAN verziu  ← odporúčaná
+novlan/           — základná verzia (bez VLANov)
+  proxmox/        — skripty spúšťané na Proxmox hoste
+  network.md      — popis siete
+vlan/             — VLAN verzia  ← odporúčaná
   proxmox/        — skripty spúšťané na Proxmox hoste
   nginx/          — konfigurácia reverse proxy
+  network-vlan.md — návrh siete a VLAN konfigurácia switchu
   docker-compose.yml
   setup.sh        — prvotná inštalácia v LXC
   teardown.sh     — zastavenie / mazanie
-docs/             — dokumentácia siete
+  backup.sh       — záloha
 ```
 
 ---
@@ -111,7 +120,7 @@ Skript vytvorí LXC 200 s dvoma sieťovými rozhraniami:
 - `eth0` → VLAN 10 (`10.10.10.100/24`) cez `vmbr0` — hlavná sieť
 - `eth1` → VLAN 20 (`10.10.20.1/24`) cez `vmbr0` — IoT gateway
 
-Potom skopíruje `bootstrap-lxc.sh` do kontajnera a vypíše ďalší krok.
+Potom skopíruje `vlan/proxmox/bootstrap-lxc.sh` do kontajnera a vypíše ďalší krok.
 
 ---
 
@@ -161,7 +170,7 @@ Setup:
 
 ## Krok 7 — Managed Switch
 
-Nakonfiguruj VLAN tagging na switchi podľa [`docs/network-vlan.md`](docs/network-vlan.md):
+Nakonfiguruj VLAN tagging na switchi podľa [`vlan/network-vlan.md`](vlan/network-vlan.md):
 
 | Port | VLAN 1 | VLAN 10 | VLAN 20 | Zariadenie |
 |------|--------|---------|---------|-----------|
@@ -200,7 +209,7 @@ Po spustení sú služby dostupné cez HTTPS (port 443) na `10.10.10.100`:
 cd /opt/homelab && ./teardown.sh
 
 # USB Zigbee dongle pridaný neskôr
-bash proxmox/add-usb.sh 200 /dev/ttyUSB0
+bash vlan/proxmox/add-usb.sh 200 /dev/ttyUSB0   # na Proxmox hoste
 
 # logy Docker kontajnera
 docker compose logs -f homeassistant
