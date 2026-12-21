@@ -20,6 +20,10 @@ if [ ! -f .env ]; then
 fi
 set -a; source .env; set +a
 
+if grep -q '=CHANGE_ME' .env; then
+    err "V .env ostali predvolené heslá (CHANGE_ME). Nahraď ich vlastnými."
+fi
+
 echo ""
 echo "========================================="
 echo "   Home Lab Automated Setup"
@@ -139,7 +143,7 @@ mqtt:
   user: ${MQTT_USER}
   password: ${MQTT_PASSWORD}
 serial:
-  port: ${ZIGBEE_DEVICE}
+  port: /dev/ttyUSB0
 EOF
     log "Zigbee2MQTT konfigurácia vytvorená."
 else

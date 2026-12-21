@@ -27,6 +27,8 @@ vlan/             — VLAN verzia  ← odporúčaná
   setup.sh        — prvotná inštalácia v LXC
   teardown.sh     — zastavenie / mazanie
   backup.sh       — záloha
+  .env.example    — vzor konfigurácie
+  wireguard/      — firewall pre VPN klientov
 ```
 
 ---
@@ -72,39 +74,15 @@ Skript:
 
 ## Krok 2 — Vytvorenie .env súboru
 
-V adresári `vlan/` vytvor `.env` súbor:
+V adresári `vlan/` skopíruj vzor a uprav hodnoty:
 
 ```bash
-# identita kontajnera
-CT_ID=200
-CT_NAME=homelab
-
-# siete
-CT_IP=10.10.10.100/24
-CT_GW=10.10.10.1
-CT_IOT_IP=10.10.20.1/24
-VLAN_SERVERS_ID=10
-VLAN_IOT_ID=20
-VLAN_VPN_ID=30
-
-# domáca LAN (odkiaľ pristupuješ na služby)
-HOME_LAN_CIDR=192.168.0.0/24
-
-# domény
-DOMAIN_SUFFIX=.home
-HOST_IP=10.10.10.100
-
-# heslá
-GRAFANA_PASSWORD=zmenMa123
-INFLUXDB_PASSWORD=zmenMa123
-INFLUXDB_TOKEN=zmenMa_dlhy_token
-MQTT_USER=mqtt
-MQTT_PASSWORD=zmenMa123
-
-# certifikáty
-CERT_DAYS=3650
-CA_SUBJECT="/CN=HomeLab CA/O=HomeLab"
+cp vlan/.env.example vlan/.env
+nano vlan/.env
 ```
+
+Všetky `CHANGE_ME` nahraď vlastnými heslami, napríklad z `openssl rand -hex 24`.
+`setup.sh` sa s predvolenými heslami nespustí.
 
 ---
 
@@ -116,9 +94,11 @@ Spusti **na Proxmox hoste**:
 bash vlan/proxmox/create-lxc.sh
 ```
 
-Skript vytvorí LXC 200 s dvoma sieťovými rozhraniami:
-- `eth0` → VLAN 10 (`10.10.10.100/24`) cez `vmbr0` — hlavná sieť
-- `eth1` → VLAN 20 (`10.10.20.1/24`) cez `vmbr0` — IoT gateway
+Skript vytvorí LXC 200 s jedným sieťovým rozhraním:
+- `eth0` → VLAN 10 (`10.10.10.100/24`) cez `vmbr0`
+
+Do IoT siete (VLAN 20) LXC zámerne nemá vlastné rozhranie. Brána `10.10.20.1` je na Proxmoxe,
+takže všetok IoT prenos prechádza firewallom.
 
 Potom skopíruje `vlan/proxmox/bootstrap-lxc.sh` do kontajnera a vypíše ďalší krok.
 
@@ -145,7 +125,7 @@ Bootstrap nainštaluje Docker, nastaví timezone, IP forwarding, a overí sieťo
 **Z Proxmox hosta** alebo z lokálneho PC:
 
 ```bash
-scp -r vlan/* root@10.10.10.100:/opt/homelab/
+scp -r vlan/. root@10.10.10.100:/opt/homelab/
 ```
 
 ---
@@ -195,7 +175,7 @@ Po spustení sú služby dostupné cez HTTPS (port 443) na `10.10.10.100`:
 | AdGuard DNS | `https://adguard.home` |
 | Uptime Kuma | `https://kuma.home` |
 | Zigbee2MQTT | `https://z2mqtt.home` |
-| ESPHome | `http://10.10.10.100:6052` |
+| ESPHome | `https://esphome.home` |
 
 > AdGuard DNS (`10.10.10.100:53`) musí byť nastavený ako DNS server na routeri
 > alebo priamo v zariadeniach, aby fungovalo `*.home` rozlíšenie.
@@ -207,6 +187,9 @@ Po spustení sú služby dostupné cez HTTPS (port 443) na `10.10.10.100`:
 ```bash
 # zastavenie / zmazanie kontajnerov
 cd /opt/homelab && ./teardown.sh
+
+# záloha (--stop zastaví kontajnery, aby boli databázy konzistentné)
+cd /opt/homelab && ./backup.sh --stop
 
 # USB Zigbee dongle pridaný neskôr
 bash vlan/proxmox/add-usb.sh 200 /dev/ttyUSB0   # na Proxmox hoste

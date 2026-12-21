@@ -12,7 +12,7 @@ bežné zariadenia v defaultnej sieti.
                      INTERNET
                         │
                    [ TP-Link Router ]
-                    192.168.1.1
+                    192.168.0.1
                     WAN + NAT
                     Port fwd: 51820/UDP → 10.10.10.100
                         │
@@ -34,14 +34,13 @@ bežné zariadenia v defaultnej sieti.
                       │
               ┌───────┴────────────────────────────────┐
               │  Proxmox Host                           │
-              │  vmbr0: 192.168.1.10 (mgmt, VLAN 1)    │
-              │  vmbr1: VLAN-aware bridge               │
+              │  vmbr0: 192.168.0.10 (VLAN-aware)       │
+              │  vmbr0.10/.20/.30: brány VLAN           │
               │                                         │
               │  ┌───────────────────────────────────┐  │
               │  │  LXC 200 — homelab                │  │
               │  │                                   │  │
               │  │  eth0 (VLAN 10): 10.10.10.100/24  │  │
-              │  │  eth1 (VLAN 20): 10.10.20.1/24    │  │
               │  │                                   │  │
               │  │  Docker kontajnery:               │  │
               │  │   Nginx, HA, Node-RED, Grafana,   │  │
@@ -58,7 +57,7 @@ bežné zariadenia v defaultnej sieti.
 
 | VLAN ID | Subnet | Názov | Čo tam patrí |
 |---------|--------|-------|---------------|
-| **1** (default) | 192.168.1.0/24 | Domáca sieť | PC, telefóny, TV, tablet |
+| **1** (default) | 192.168.0.0/24 | Domáca sieť | PC, telefóny, TV, tablet |
 | **10** | 10.10.10.0/24 | Servery | LXC homelab, NAS, Proxmox mgmt |
 | **20** | 10.10.20.0/24 | IoT | WiFi senzory, smart plugy, kamery |
 | **30** | 10.10.30.0/24 | VPN | WireGuard klienti |
@@ -74,13 +73,13 @@ bežné zariadenia v defaultnej sieti.
 
 | Zariadenie | IP | VLAN | Poznámka |
 |-----------|-----|------|----------|
-| TP-Link router | 192.168.1.1 | 1 | Brána na internet |
-| Proxmox host | 192.168.1.10 | 1 | Web UI :8006 |
+| TP-Link router | 192.168.0.1 | 1 | Brána na internet |
+| Proxmox host | 192.168.0.10 | 1 | Web UI :8006 |
 | LXC homelab (eth0) | 10.10.10.100 | 10 | Hlavné rozhranie |
-| LXC homelab (eth1) | 10.10.20.1 | 20 | Gateway pre IoT |
-| Managed switch | 192.168.1.2 | 1 | Management |
-| PC | 192.168.1.51 | 1 | DHCP |
-| Telefón | 192.168.1.52 | 1 | DHCP |
+| Proxmox (vmbr0.20) | 10.10.20.1 | 20 | Gateway pre IoT |
+| Managed switch | 192.168.0.2 | 1 | Management |
+| PC | 192.168.0.51 | 1 | DHCP |
+| Telefón | 192.168.0.52 | 1 | DHCP |
 | IoT senzor (WiFi) | 10.10.20.50 | 20 | Statická/DHCP |
 
 ## Firewall pravidlá
@@ -93,6 +92,7 @@ bežné zariadenia v defaultnej sieti.
 ├──────────────────────────────────────────────────────────────┤
 │ VLAN 1 (domáca)│ VLAN 10 (:443) │ 443/TCP     │ ✅ POVOLIŤ │
 │ VLAN 1 (domáca)│ VLAN 10 (:53)  │ 53/TCP+UDP  │ ✅ POVOLIŤ │
+│ VLAN 1 (domáca)│ VLAN 10 (:1883)│ 1883/TCP    │ ✅ POVOLIŤ │
 │ VLAN 1 (domáca)│ VLAN 10 (iné)  │ *           │ ❌ BLOKOVAŤ│
 │ VLAN 1 (domáca)│ VLAN 20 (IoT)  │ *           │ ❌ BLOKOVAŤ│
 ├──────────────────────────────────────────────────────────────┤
@@ -104,6 +104,8 @@ bežné zariadenia v defaultnej sieti.
 │ VLAN 20 (IoT)  │ VLAN 10 (iné)  │ *           │ ❌ BLOKOVAŤ│
 │ VLAN 20 (IoT)  │ VLAN 1 (domáca)│ *           │ ❌ BLOKOVAŤ│
 │ VLAN 20 (IoT)  │ Internet       │ *           │ ❌ BLOKOVAŤ│
+│ VLAN 20 (IoT)  │ VLAN 30 (VPN)  │ *           │ ❌ BLOKOVAŤ│
+│ VLAN 20 (IoT)  │ Proxmox host   │ *           │ ❌ BLOKOVAŤ│
 ├──────────────────────────────────────────────────────────────┤
 │ VLAN 30 (VPN)  │ VLAN 10 (:443) │ 443/TCP     │ ✅ POVOLIŤ │
 │ VLAN 30 (VPN)  │ VLAN 10 (:53)  │ 53/TCP+UDP  │ ✅ POVOLIŤ │
@@ -115,7 +117,8 @@ bežné zariadenia v defaultnej sieti.
 ### Zhrnutie
 
 ```
-VLAN 1  → VLAN 10:  len HTTPS + DNS
+VLAN 1  → VLAN 10:  len HTTPS + DNS + MQTT
+VLAN 1  → VLAN 20:  BLOK
 VLAN 20 → VLAN 10:  len MQTT (1883)
 VLAN 20 → Internet: BLOK (IoT nesmie von)
 VLAN 30 → VLAN 10:  len HTTPS + DNS
@@ -131,23 +134,16 @@ VLAN 10 → všade:    POVOLIŤ (server musí komunikovať)
 auto eno1
 iface eno1 inet manual
 
-# Management bridge (VLAN 1 — default/native)
+# Jeden VLAN-aware bridge: management (VLAN 1) aj trunk pre LXC
 auto vmbr0
 iface vmbr0 inet static
-    address 192.168.1.10/24
-    gateway 192.168.1.1
-    bridge-ports eno1
-    bridge-stp off
-    bridge-fd 0
-
-# VLAN-aware bridge pre LXC kontajnery
-auto vmbr1
-iface vmbr1 inet manual
+    address 192.168.0.10/24
+    gateway 192.168.0.1
     bridge-ports eno1
     bridge-stp off
     bridge-fd 0
     bridge-vlan-aware yes
-    bridge-vids 10 20 30
+    bridge-vids 2-4094
 ```
 
 ### LXC sieťové rozhrania
@@ -161,15 +157,15 @@ pct create 200 "$CT_TEMPLATE" \
     --rootfs local-lvm:32 \
     --memory 4096 \
     --cores 4 \
-    --net0 "name=eth0,bridge=vmbr1,tag=10,ip=10.10.10.100/24,gw=10.10.10.1" \
-    --net1 "name=eth1,bridge=vmbr1,tag=20,ip=10.10.20.1/24" \
+    --net0 "name=eth0,bridge=vmbr0,tag=10,ip=10.10.10.100/24,gw=10.10.10.1" \
     --unprivileged 0 \
     --features "nesting=1,keyctl=1" \
     --onboot 1
 ```
 
 - **eth0** (VLAN 10): Hlavná sieť servera, brána na internet
-- **eth1** (VLAN 20): IoT sieť — LXC je gateway pre IoT zariadenia
+- LXC nemá rozhranie vo VLAN 20. Inak by IoT zariadenia videli jeho služby priamo
+  a obišli by firewall na Proxmoxe.
 
 ## Managed Switch konfigurácia
 
@@ -224,56 +220,25 @@ Musíš to riešiť cez Proxmox/LXC alebo vymeniť router.
 Proxmox robí inter-VLAN routing. V `/etc/network/interfaces`:
 
 ```bash
-# VLAN sub-interfaces na vmbr1
-auto vmbr1.10
-iface vmbr1.10 inet static
+# VLAN sub-interfaces na vmbr0
+auto vmbr0.10
+iface vmbr0.10 inet static
     address 10.10.10.1/24
 
-auto vmbr1.20
-iface vmbr1.20 inet static
+auto vmbr0.20
+iface vmbr0.20 inet static
     address 10.10.20.1/24
 
-auto vmbr1.30
-iface vmbr1.30 inet static
+auto vmbr0.30
+iface vmbr0.30 inet static
     address 10.10.30.1/24
 ```
 
-Firewall pravidlá cez `iptables` na Proxmox hoste:
+Rozhrania, NAT aj firewall nastaví [`proxmox/setup-proxmox-network.sh`](proxmox/setup-proxmox-network.sh).
+Pravidlá sú len tam, aby sa dokumentácia a skript nerozišli.
 
-```bash
-# /etc/network/if-up.d/firewall-vlans (chmod +x)
-#!/bin/bash
-
-# Povoľ forwarding
-sysctl -w net.ipv4.ip_forward=1
-
-# NAT pre VLANy na internet (cez vmbr0)
-iptables -t nat -A POSTROUTING -s 10.10.10.0/24 -o vmbr0 -j MASQUERADE
-iptables -t nat -A POSTROUTING -s 10.10.30.0/24 -o vmbr0 -j MASQUERADE
-# IoT NEMÁ NAT = nemá internet
-
-# VLAN 1 → VLAN 10: len HTTPS + DNS
-iptables -A FORWARD -s 192.168.1.0/24 -d 10.10.10.100 -p tcp --dport 443 -j ACCEPT
-iptables -A FORWARD -s 192.168.1.0/24 -d 10.10.10.100 -p tcp --dport 53 -j ACCEPT
-iptables -A FORWARD -s 192.168.1.0/24 -d 10.10.10.100 -p udp --dport 53 -j ACCEPT
-iptables -A FORWARD -s 192.168.1.0/24 -d 10.10.10.0/24 -j DROP
-
-# VLAN 20 (IoT) → VLAN 10: len MQTT
-iptables -A FORWARD -s 10.10.20.0/24 -d 10.10.10.100 -p tcp --dport 1883 -j ACCEPT
-iptables -A FORWARD -s 10.10.20.0/24 -j DROP
-
-# VLAN 30 (VPN) → VLAN 10: len HTTPS + DNS
-iptables -A FORWARD -s 10.10.30.0/24 -d 10.10.10.100 -p tcp --dport 443 -j ACCEPT
-iptables -A FORWARD -s 10.10.30.0/24 -d 10.10.10.100 -p tcp --dport 53 -j ACCEPT
-iptables -A FORWARD -s 10.10.30.0/24 -d 10.10.10.100 -p udp --dport 53 -j ACCEPT
-iptables -A FORWARD -s 10.10.30.0/24 -j DROP
-
-# VLAN 10 (servery) → všade OK
-iptables -A FORWARD -s 10.10.10.0/24 -j ACCEPT
-
-# Established/related
-iptables -A FORWARD -m state --state ESTABLISHED,RELATED -j ACCEPT
-```
+VPN klientov filtruje [`wireguard/vpn-firewall.sh`](wireguard/vpn-firewall.sh) v kontajneri WireGuard.
+Kontajner robí NAT, takže Proxmox vidí namiesto adries VPN klientov adresu `10.10.10.100`.
 
 ### Možnosť C: Vymeň router za OpenWrt/pfSense
 
@@ -297,20 +262,20 @@ AdGuard Home počúva na `10.10.10.100:53` a je prístupný zo všetkých VLANov
 |------|-------------|------------|
 | VLAN 1 | TP-Link router | 10.10.10.100 (nastaviť na routeri) |
 | VLAN 10 | Statické IP | 10.10.10.100 |
-| VLAN 20 | AdGuard DHCP* | 10.10.20.1 (LXC eth1, forward na AdGuard) |
+| VLAN 20 | Statické IP | netreba (MQTT na `10.10.10.100`) |
 | VLAN 30 | WireGuard | 10.10.10.100 (PEERDNS) |
 
-> \* AdGuard Home môže robiť DHCP server pre IoT VLAN —
-> zariadenia automaticky dostanú IP a DNS.
+> IoT zariadenia majú statickú IP a bránu `10.10.20.1`. DHCP pre VLAN 20 repozitár nenastavuje.
+> Ak ho potrebuješ, spusti ho na Proxmoxe na `vmbr0.20` a povoľ UDP 67 v `HOMELAB_IN`.
 
 ## Traffic flow s VLANmi
 
 ### LAN → Home Assistant
 
 ```
-PC (192.168.1.51, VLAN 1)
+PC (192.168.0.51, VLAN 1)
  │
- ├─ DNS: ha.local → AdGuard (10.10.10.100:53)
+ ├─ DNS: ha.home → AdGuard (10.10.10.100:53)
  │  route: VLAN 1 → Proxmox → VLAN 10 (povolené, port 53)
  │  odpoveď: 10.10.10.100
  │
@@ -329,7 +294,7 @@ WiFi senzor teploty (10.10.20.50, VLAN 20)
     → Mosquitto → HA ✅
 
     ❌ 10.10.20.50 → internet = BLOKOVANÉ
-    ❌ 10.10.20.50 → 192.168.1.51 (PC) = BLOKOVANÉ
+    ❌ 10.10.20.50 → 192.168.0.51 (PC) = BLOKOVANÉ
 ```
 
 ### VPN → služby
@@ -337,7 +302,7 @@ WiFi senzor teploty (10.10.20.50, VLAN 20)
 ```
 📱 Telefón (10.10.30.2, VLAN 30 cez WireGuard)
  │
- ├─ DNS: ha.local → AdGuard → 10.10.10.100
+ ├─ DNS: ha.home → AdGuard → 10.10.10.100
  └─ HTTPS → Nginx → HA ✅
     ❌ Prístup k IoT VLANu = BLOKOVANÉ
 ```
@@ -356,7 +321,7 @@ WiFi senzor teploty (10.10.20.50, VLAN 20)
                     INTERNET
                        │
                   [ Router ]
-                  192.168.1.1
+                  192.168.0.1
                   NAT, fwd 51820→10.10.10.100
                        │
                        │
@@ -368,7 +333,7 @@ WiFi senzor teploty (10.10.20.50, VLAN 20)
           Proxmox RT  PC IoT NAS
                           AP
 
-    VLAN 1: 192.168.1.0/24 ──── PC, TV, telefóny
+    VLAN 1: 192.168.0.0/24 ──── PC, TV, telefóny
                 │
     Proxmox (router medzi VLANmi)
                 │
@@ -378,7 +343,7 @@ WiFi senzor teploty (10.10.20.50, VLAN 20)
   Servery     IoT         VPN
   10.10.10/24 10.10.20/24 10.10.30/24
     │           │           │
-  LXC:eth0   LXC:eth1   WireGuard
+  LXC:eth0   vmbr0.20   WireGuard
   .100        .1 (gw)    peers
     │           │
   Docker     WiFi senzory

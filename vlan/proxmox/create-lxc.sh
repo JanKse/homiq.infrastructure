@@ -1,8 +1,8 @@
 #!/bin/bash
 # =============================================================
 #  Spúšťa sa NA PROXMOX HOSTE
-#  Vytvorí LXC kontajner s dvoma NIC (VLAN 10 + VLAN 20)
-#  Single-NIC model: obe NIC idú cez vmbr0 s VLAN tagmi
+#  Vytvorí LXC kontajner s jednou NIC vo VLAN serverov
+#  IoT (VLAN 20) ide cez Proxmox, aby platil firewall
 # =============================================================
 set -euo pipefail
 
@@ -32,9 +32,7 @@ CT_STORAGE="${CT_STORAGE:-local-lvm}"
 CT_TEMPLATE="${CT_TEMPLATE:-local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst}"
 CT_IP="${CT_IP:-10.10.10.100/24}"
 CT_GW="${CT_GW:-10.10.10.1}"
-CT_IOT_IP="${CT_IOT_IP:-10.10.20.1/24}"
 VLAN_SERVERS_ID="${VLAN_SERVERS_ID:-10}"
-VLAN_IOT_ID="${VLAN_IOT_ID:-20}"
 ZIGBEE_USB="${ZIGBEE_USB:-}"
 
 echo ""
@@ -49,7 +47,6 @@ echo "  RAM:         ${CT_RAM}MB"
 echo "  CPU:         ${CT_CORES} jadrá"
 echo ""
 echo "  eth0 (VLAN $VLAN_SERVERS_ID): $CT_IP  gw=$CT_GW"
-echo "  eth1 (VLAN $VLAN_IOT_ID):     $CT_IOT_IP  (IoT gateway)"
 echo ""
 
 # === CHECK ===
@@ -83,7 +80,6 @@ pct create "$CT_ID" "$CT_TEMPLATE" \
     --swap "$CT_SWAP" \
     --cores "$CT_CORES" \
     --net0 "name=eth0,bridge=vmbr0,tag=${VLAN_SERVERS_ID},ip=${CT_IP},gw=${CT_GW}" \
-    --net1 "name=eth1,bridge=vmbr0,tag=${VLAN_IOT_ID},ip=${CT_IOT_IP}" \
     --unprivileged 0 \
     --features "nesting=1,keyctl=1" \
     --onboot 1 \
@@ -126,7 +122,6 @@ log "============================================"
 echo ""
 echo "  Sieťové rozhrania:"
 echo "    eth0 (VLAN $VLAN_SERVERS_ID) cez vmbr0: $CT_IP    — servery"
-echo "    eth1 (VLAN $VLAN_IOT_ID) cez vmbr0:    $CT_IOT_IP — IoT gateway"
 echo ""
 echo "  Ďalší krok:"
 echo "    pct exec $CT_ID -- /root/bootstrap-lxc.sh"

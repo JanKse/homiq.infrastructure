@@ -18,6 +18,7 @@ services:
       - zigbee2mqtt
       - adguard
       - portainer
+      - esphome
     networks:
       - home-net
 
@@ -146,8 +147,12 @@ services:
     restart: always
     volumes:
       - ./esphome/config:/config
-    network_mode: host
-    # host mode potrebný pre mDNS discovery IoT zariadení na eth1 (VLAN 20)
+    environment:
+      # IoT je v inej VLAN, mDNS cez router neprejde: stav zariadení cez ping.
+      # V konfigurácii zariadenia nastav statickú IP (wifi: manual_ip).
+      - ESPHOME_DASHBOARD_USE_PING=true
+    networks:
+      - home-net
 
   # === WIREGUARD VPN ===
   wireguard:
@@ -168,6 +173,7 @@ services:
       - "${WG_SERVERPORT}:51820/udp"
     volumes:
       - ./wireguard/config:/config
+      - ./wireguard/vpn-firewall.sh:/vpn-firewall.sh:ro
     sysctls:
       - net.ipv4.conf.all.src_valid_mark=1
     restart: always
