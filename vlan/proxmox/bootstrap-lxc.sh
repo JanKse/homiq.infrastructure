@@ -91,9 +91,7 @@ ip -4 -br addr show | grep -E "eth[0-9]"
 echo ""
 
 if ip link show eth1 &> /dev/null; then
-    log "eth1 (IoT VLAN) je prítomný."
-else
-    warn "eth1 (IoT VLAN) nie je prítomný. Skontroluj LXC konfiguráciu."
+    warn "eth1 je pripojené. LXC má byť len vo VLAN serverov, inak IoT obíde firewall na Proxmoxe."
 fi
 
 if [ -e /dev/ttyUSB0 ]; then
@@ -109,6 +107,6 @@ log "============================================"
 echo ""
 echo "  Skopíruj homelab súbory a spusti setup:"
 echo ""
-echo "    scp -r vlan/* root@10.10.10.100:${HOMELAB_DIR}/"
+echo "    scp -r vlan/. root@10.10.10.100:${HOMELAB_DIR}/"
 echo "    cd ${HOMELAB_DIR} && ./setup.sh"
 echo ""

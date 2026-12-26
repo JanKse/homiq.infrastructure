@@ -112,41 +112,58 @@ cat > "$FIREWALL_SCRIPT" << FWEOF
 #!/bin/bash
 # Homelab VLAN firewall — spúšťa sa pri aktivácii siete
 
-# Ak už pravidlá existujú, preskočiť
-iptables -L HOMELAB_FW -n &>/dev/null && exit 0
+# Opakované spustenie pravidlá obnoví, nezdvojí ich.
 
 # === NAT ===
 # Servery (VLAN 10) majú internet
-iptables -t nat -A POSTROUTING -s 10.10.10.0/24 -o vmbr0 -j MASQUERADE
+if ! iptables -t nat -C POSTROUTING -s 10.10.10.0/24 -o vmbr0 -j MASQUERADE 2>/dev/null; then
+    iptables -t nat -A POSTROUTING -s 10.10.10.0/24 -o vmbr0 -j MASQUERADE
+fi
 # VPN klienti (VLAN 30) majú internet
-iptables -t nat -A POSTROUTING -s 10.10.30.0/24 -o vmbr0 -j MASQUERADE
+if ! iptables -t nat -C POSTROUTING -s 10.10.30.0/24 -o vmbr0 -j MASQUERADE 2>/dev/null; then
+    iptables -t nat -A POSTROUTING -s 10.10.30.0/24 -o vmbr0 -j MASQUERADE
+fi
 # IoT (VLAN 20) NEMÁ internet — žiadny NAT
+
+# === INPUT chain (samotný Proxmox) ===
+# FORWARD nechráni služby hosta (web UI 8006, SSH), preto IoT blokujeme aj tu.
+iptables -N HOMELAB_IN 2>/dev/null || true
+iptables -F HOMELAB_IN
+if ! iptables -C INPUT -j HOMELAB_IN 2>/dev/null; then
+    iptables -A INPUT -j HOMELAB_IN
+fi
+iptables -A HOMELAB_IN -m state --state ESTABLISHED,RELATED -j ACCEPT
+iptables -A HOMELAB_IN -i vmbr0.${VLAN_IOT_ID} -j DROP
 
 # === FORWARD chain ===
 iptables -N HOMELAB_FW 2>/dev/null || true
-iptables -A FORWARD -j HOMELAB_FW
+iptables -F HOMELAB_FW
+if ! iptables -C FORWARD -j HOMELAB_FW 2>/dev/null; then
+    iptables -A FORWARD -j HOMELAB_FW
+fi
 
 # Established/related vždy OK
 iptables -A HOMELAB_FW -m state --state ESTABLISHED,RELATED -j ACCEPT
 
 # --- Domáca sieť (${HOME_LAN_CIDR}) → VLAN 10 (servery) ---
-# HTTPS + DNS + AdGuard admin + MQTT
+# HTTPS + DNS + MQTT
 iptables -A HOMELAB_FW -s ${HOME_LAN_CIDR} -d 10.10.10.100 -p tcp --dport 443 -j ACCEPT
 iptables -A HOMELAB_FW -s ${HOME_LAN_CIDR} -d 10.10.10.100 -p tcp --dport 53 -j ACCEPT
 iptables -A HOMELAB_FW -s ${HOME_LAN_CIDR} -d 10.10.10.100 -p udp --dport 53 -j ACCEPT
-iptables -A HOMELAB_FW -s ${HOME_LAN_CIDR} -d 10.10.10.100 -p tcp --dport 3000 -j ACCEPT
 iptables -A HOMELAB_FW -s ${HOME_LAN_CIDR} -d 10.10.10.100 -p tcp --dport 1883 -j ACCEPT
 iptables -A HOMELAB_FW -s ${HOME_LAN_CIDR} -d 10.10.10.0/24 -j DROP
+# Domáca sieť → IoT: BLOK
+iptables -A HOMELAB_FW -s ${HOME_LAN_CIDR} -d 10.10.20.0/24 -j DROP
 
 # --- VLAN 20 (IoT) → VLAN 10 (servery) ---
 # Len MQTT
 iptables -A HOMELAB_FW -s 10.10.20.0/24 -d 10.10.10.100 -p tcp --dport 1883 -j ACCEPT
 # IoT → všetko ostatné: BLOK
-iptables -A HOMELAB_FW -s 10.10.20.0/24 -d 10.10.10.0/24 -j DROP
-iptables -A HOMELAB_FW -s 10.10.20.0/24 -d ${HOME_LAN_CIDR} -j DROP
-iptables -A HOMELAB_FW -s 10.10.20.0/24 -o vmbr0 -j DROP
+iptables -A HOMELAB_FW -i vmbr0.${VLAN_IOT_ID} -j DROP
 
 # --- VLAN 30 (VPN) → VLAN 10 (servery) ---
+# Platí len pre VPN ukončenú na VLAN 30. Klientov WireGuard kontajnera
+# filtruje wireguard/vpn-firewall.sh, lebo kontajner robí NAT.
 # Len HTTPS + DNS
 iptables -A HOMELAB_FW -s 10.10.30.0/24 -d 10.10.10.100 -p tcp --dport 443 -j ACCEPT
 iptables -A HOMELAB_FW -s 10.10.30.0/24 -d 10.10.10.100 -p tcp --dport 53 -j ACCEPT
@@ -182,7 +199,7 @@ echo ""
 echo "  Firewall:"
 echo "    IoT → servery: len MQTT (1883)"
 echo "    IoT → internet: BLOKOVANÉ"
-echo "    Domáca → servery: len HTTPS + DNS + AdGuard admin (3000)"
+echo "    Domáca → servery: len HTTPS + DNS + MQTT"
 echo ""
 warn "REBOOT Proxmox hosta na aktiváciu vmbr0.<VLAN> interfaces!"
 warn "sudo shutdown -r now"

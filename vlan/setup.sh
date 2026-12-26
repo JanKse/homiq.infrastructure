@@ -16,9 +16,13 @@ cd "$SCRIPT_DIR"
 
 # === LOAD ENV ===
 if [ ! -f .env ]; then
-    err ".env súbor neexistuje."
+    err ".env súbor neexistuje. Skopíruj .env.example a uprav hodnoty."
 fi
 set -a; source .env; set +a
+
+if grep -q '=CHANGE_ME' .env; then
+    err "V .env ostali predvolené heslá (CHANGE_ME). Nahraď ich vlastnými."
+fi
 
 echo ""
 echo "========================================="
@@ -53,10 +57,7 @@ if ip link show eth0 &> /dev/null; then
     log "  eth0 (servery): $ETH0_IP"
 fi
 if ip link show eth1 &> /dev/null; then
-    ETH1_IP=$(ip -4 -br addr show eth1 | awk '{print $3}')
-    log "  eth1 (IoT):     $ETH1_IP"
-else
-    warn "  eth1 (IoT VLAN) nenájdený — WiFi IoT zariadenia nebudú dostupné."
+    warn "  eth1 je pripojené. LXC má byť len vo VLAN serverov, inak IoT obíde firewall na Proxmoxe."
 fi
 
 # === 2. CREATE DIRECTORIES ===
@@ -136,9 +137,29 @@ mqtt:
   user: ${MQTT_USER}
   password: ${MQTT_PASSWORD}
 serial:
-  port: ${ZIGBEE_DEVICE}
+  port: /dev/ttyUSB0
 EOF
     log "Zigbee2MQTT OK."
+fi
+
+# === 5b. WIREGUARD TEMPLATE ===
+# Kontajner robí NAT, preto Proxmox adresy VPN klientov nevidí.
+# Pravidlá pre VPN sa musia uplatniť priamo v kontajneri.
+if [ ! -f wireguard/config/templates/server.conf ]; then
+    log "Generujem WireGuard šablónu..."
+    mkdir -p wireguard/config/templates
+    cat > wireguard/config/templates/server.conf << EOF
+[Interface]
+Address = \${INTERFACE}.1
+ListenPort = 51820
+PrivateKey = \$(cat /config/server/privatekey-server)
+PostUp = bash /vpn-firewall.sh %i ${HOST_IP}
+PostDown = iptables -t nat -D POSTROUTING -o eth+ -j MASQUERADE
+EOF
+    log "WireGuard OK."
+elif ! grep -q "vpn-firewall.sh" wireguard/config/templates/server.conf; then
+    warn "WireGuard šablóna je zo staršej verzie, VPN pravidlá sa neuplatnia."
+    warn "Zmaž wireguard/config/templates/server.conf a wireguard/config/wg_confs/wg0.conf, spusti setup.sh znova."
 fi
 
 # === 6. HOME ASSISTANT CONFIG ===
@@ -155,7 +176,6 @@ http:
   trusted_proxies:
     - 172.16.0.0/12
     - 10.10.10.0/24
-    - 10.10.20.0/24
 
 default_config:
 EOF
@@ -268,7 +288,7 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
     echo ""
     echo "  Sieť:"
     echo "    LXC eth0 (VLAN ${VLAN_SERVERS_ID:-10}): ${HOST_IP} — servery"
-    echo "    LXC eth1 (VLAN ${VLAN_IOT_ID:-20}): ${CT_IOT_IP:-10.10.20.1/24} — IoT gateway"
+    echo "    IoT (VLAN ${VLAN_IOT_ID:-20}): cez Proxmox, na servery len MQTT"
     echo "    WireGuard VPN: VLAN ${VLAN_VPN_ID:-30}"
     echo ""
     echo "  DNS:"
